@@ -1,0 +1,90 @@
+# flowcash-id (simple prototype)
+next();
+}catch(err){
+return res.status(401).json({error:'Invalid token'});
+}
+}
+
+
+// Routes
+app.post('/api/auth/register', async (req, res) => {
+const { name, email, password } = req.body;
+if(!email || !password) return res.status(400).json({error:'email and password required'});
+const hashed = await bcrypt.hash(password, 10);
+const id = uuidv4();
+try{
+db.prepare('INSERT INTO users (id,name,email,password) VALUES (?,?,?,?)').run(id,name,email,hashed);
+const token = generateToken({ id, email });
+res.json({ id, name, email, token });
+}catch(err){
+console.error(err);
+res.status(400).json({ error: 'email already used or invalid' });
+}
+});
+
+
+app.post('/api/auth/login', async (req,res)=>{
+const { email, password } = req.body;
+const row = db.prepare('SELECT id,name,email,password FROM users WHERE email = ?').get(email);
+if(!row) return res.status(401).json({error:'invalid credentials'});
+const match = await bcrypt.compare(password, row.password);
+if(!match) return res.status(401).json({error:'invalid credentials'});
+const token = generateToken({ id: row.id, email: row.email });
+res.json({ id: row.id, name: row.name, email: row.email, token });
+});
+
+
+app.get('/api/users/me', authMiddleware, (req,res)=>{
+const row = db.prepare('SELECT id,name,email FROM users WHERE id = ?').get(req.user.id);
+res.json(row);
+});
+
+
+app.post('/api/transactions', authMiddleware, (req,res)=>{
+const { type, amount, description } = req.body;
+if(!['credit','debit'].includes(type)) return res.status(400).json({error:'type must be credit or debit'});
+const amt = Number(amount);
+if(Number.isNaN(amt) || amt <= 0) return res.status(400).json({error:'invalid amount'});
+const id = uuidv4();
+const created_at = new Date().toISOString();
+db.prepare('INSERT INTO transactions (id,user_id,type,amount,description,created_at) VALUES (?,?,?,?,?,?)')
+.run(id, req.user.id, type, amt, description||'', created_at);
+res.json({ id, user_id: req.user.id, type, amount: amt, description, created_at });
+});
+
+
+app.get('/api/transactions', authMiddleware, (req,res)=>{
+const rows = db.prepare('SELECT id,type,amount,description,created_at FROM transactions WHERE user_id = ? ORDER BY created_at DESC').all(req.user.id);
+res.json(rows);
+});
+
+
+app.get('/api/balance', authMiddleware, (req,res)=>{
+const rows = db.prepare('SELECT type,amount FROM transactions WHERE user_id = ?').all(req.user.id);
+let balance = 0;
+for(const r of rows){
+balance += (r.type === 'credit' ? 1 : -1) * r.amount;
+}
+res.json({ balance });
+});
+
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, ()=> console.log('FlowCash ID prototype listening on', PORT));
+```
+
+
+---
+
+
+## Notes & Next steps
+- Replace `better-sqlite3` with PostgreSQL / MySQL for production.
+- Add request validation (e.g. Joi) and proper error handling.
+- Add tests, logging, rate limiting, HTTPS, environment variable management, CI.
+- Add a simple React or Next.js frontend and link to this API.
+
+
+---
+
+
+Enjoy — push this to GitHub, then tell me if you want a frontend, CI, or an expanded feature (webhooks, payouts, invoice flow, etc.).
